@@ -1,6 +1,6 @@
 import sys
 
-from PyQt5.QtCore import QLocale, Qt
+from PyQt5.QtCore import QLocale, Qt, QTime, QTimer
 from PyQt5.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 
@@ -36,7 +36,12 @@ QPushButton:pressed {
 class StopwatchPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.time = QTime(0, 0, 0)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.update_display)
+
         self.build_ui()
+        self.connect_signals()
 
     def build_ui(self):
         self.time_label = QLabel("00:00:00.00")
@@ -56,6 +61,28 @@ class StopwatchPage(QWidget):
         layout.addWidget(self.time_label)
         layout.addLayout(button_row)
         self.setLayout(layout)
+
+    def connect_signals(self):
+        self.start_button.clicked.connect(self.start)
+        self.stop_button.clicked.connect(self.stop)
+        self.reset_button.clicked.connect(self.reset)
+
+    def format_time(self):
+        t = self.time
+        return f"{t.hour():02d}:{t.minute():02d}:{t.second():02d}.{t.msec() // 10:02d}"
+
+    def start(self):
+        self.timer.start(10)
+
+    def stop(self):
+        pass
+
+    def reset(self):
+        pass
+
+    def update_display(self):
+        self.time = self.time.addMSecs(10)
+        self.time_label.setText(self.format_time())
 
 
 def main():
