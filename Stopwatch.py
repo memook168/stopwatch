@@ -1,4 +1,7 @@
+import json
 import sys
+from datetime import datetime
+from pathlib import Path
 
 from PyQt5.QtCore import QLocale, Qt, QTime, QTimer
 from PyQt5.QtWidgets import (
@@ -44,18 +47,57 @@ QListWidget {
     font-family: Consolas, "Courier New", monospace;
     font-size: 18px;
 }
+QLabel#recordLabel {
+    font-size: 22px;
+    font-weight: bold;
+    color: #1f5f8b;
+}
 """
+
+
+DATA_DIR = Path(__file__).resolve().parent
+RECORD_FILE = DATA_DIR / "record.json"
+
+
+def read_json(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_json(path, data):
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def load_record():
+    try:
+        return max(0, int(read_json(RECORD_FILE).get("longest_ms", 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def save_record(ms):
+    write_json(RECORD_FILE, {"longest_ms": int(ms), "saved_at": datetime.now().isoformat(timespec="seconds")})
+
+
+def format_ms(ms):
+    ms = int(ms)
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d}.{ms % 1000 // 10:02d}"
 
 
 class StopwatchPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.time = QTime(0, 0, 0)
+        self.longest_ms = load_record()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_display)
 
         self.build_ui()
         self.connect_signals()
+        self.update_record_label()
 
     def build_ui(self):
         self.time_label = QLabel("00:00:00.00")
@@ -73,11 +115,16 @@ class StopwatchPage(QWidget):
         button_row.addWidget(self.reset_button)
         button_row.addWidget(self.lap_button)
 
+        self.record_label = QLabel()
+        self.record_label.setObjectName("recordLabel")
+        self.record_label.setAlignment(Qt.AlignCenter)
+
         self.lap_list = QListWidget()
 
         layout = QVBoxLayout()
         layout.addWidget(self.time_label)
         layout.addLayout(button_row)
+        layout.addWidget(self.record_label)
         layout.addWidget(self.lap_list, 1)
         self.setLayout(layout)
 
@@ -87,32 +134,42 @@ class StopwatchPage(QWidget):
         self.reset_button.clicked.connect(self.reset)
         self.lap_button.clicked.connect(self.lap)
 
-    def format_time(self):
-        t = self.time
-        return f"{t.hour():02d}:{t.minute():02d}:{t.second():02d}.{t.msec() // 10:02d}"
+    def current_ms(self):
+        return QTime(0, 0, 0).msecsTo(self.time)
 
     def start(self):
         self.timer.start(10)
 
     def stop(self):
         self.timer.stop()
+        self.check_record(self.current_ms())
 
     def reset(self):
         self.timer.stop()
+        self.check_record(self.current_ms())
         self.time = QTime(0, 0, 0)
-        self.time_label.setText(self.format_time())
+        self.time_label.setText(format_ms(0))
         self.lap_list.clear()
 
     def lap(self):
         if not self.timer.isActive():
             return
         number = self.lap_list.count() + 1
-        self.lap_list.addItem(f"Lap {number}: {self.format_time()}")
+        self.lap_list.addItem(f"Lap {number}: {format_ms(self.current_ms())}")
         self.lap_list.scrollToBottom()
+
+    def check_record(self, ms):
+        if ms > self.longest_ms:
+            self.longest_ms = ms
+            save_record(ms)
+            self.update_record_label()
+
+    def update_record_label(self):
+        self.record_label.setText(f"Longest Time: {format_ms(self.longest_ms)}")
 
     def update_display(self):
         self.time = self.time.addMSecs(10)
-        self.time_label.setText(self.format_time())
+        self.time_label.setText(format_ms(self.current_ms()))
 
 
 def main():
