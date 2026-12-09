@@ -1,7 +1,15 @@
 import sys
 
 from PyQt5.QtCore import QLocale, Qt, QTime, QTimer
-from PyQt5.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 
 STYLE = """
@@ -30,6 +38,12 @@ QPushButton:hover {
 QPushButton:pressed {
     background-color: #c4dff7;
 }
+QListWidget {
+    background-color: #ffffff;
+    border: 1px solid #b9b9b9;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 18px;
+}
 """
 
 
@@ -51,21 +65,27 @@ class StopwatchPage(QWidget):
         self.start_button = QPushButton("Start")
         self.stop_button = QPushButton("Stop")
         self.reset_button = QPushButton("Reset")
+        self.lap_button = QPushButton("Lap")
 
         button_row = QHBoxLayout()
         button_row.addWidget(self.start_button)
         button_row.addWidget(self.stop_button)
         button_row.addWidget(self.reset_button)
+        button_row.addWidget(self.lap_button)
+
+        self.lap_list = QListWidget()
 
         layout = QVBoxLayout()
         layout.addWidget(self.time_label)
         layout.addLayout(button_row)
+        layout.addWidget(self.lap_list, 1)
         self.setLayout(layout)
 
     def connect_signals(self):
         self.start_button.clicked.connect(self.start)
         self.stop_button.clicked.connect(self.stop)
         self.reset_button.clicked.connect(self.reset)
+        self.lap_button.clicked.connect(self.lap)
 
     def format_time(self):
         t = self.time
@@ -81,6 +101,14 @@ class StopwatchPage(QWidget):
         self.timer.stop()
         self.time = QTime(0, 0, 0)
         self.time_label.setText(self.format_time())
+        self.lap_list.clear()
+
+    def lap(self):
+        if not self.timer.isActive():
+            return
+        number = self.lap_list.count() + 1
+        self.lap_list.addItem(f"Lap {number}: {self.format_time()}")
+        self.lap_list.scrollToBottom()
 
     def update_display(self):
         self.time = self.time.addMSecs(10)
@@ -93,7 +121,7 @@ def main():
     window = StopwatchPage()
     window.setWindowTitle("Stopwatch")
     window.setStyleSheet(STYLE)
-    window.resize(760, 320)
+    window.resize(760, 600)
     window.show()
     sys.exit(app.exec_())
 
