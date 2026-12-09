@@ -4,12 +4,14 @@ from datetime import datetime
 from pathlib import Path
 
 from PyQt5.QtCore import QLocale, Qt, QTime, QTimer
+from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QPushButton,
+    QShortcut,
     QVBoxLayout,
     QWidget,
 )
@@ -97,6 +99,7 @@ class StopwatchPage(QWidget):
 
         self.build_ui()
         self.connect_signals()
+        self.create_shortcuts()
         self.update_record_label()
 
     def build_ui(self):
@@ -108,6 +111,8 @@ class StopwatchPage(QWidget):
         self.stop_button = QPushButton("Stop")
         self.reset_button = QPushButton("Reset")
         self.lap_button = QPushButton("Lap")
+        for button in (self.start_button, self.stop_button, self.reset_button, self.lap_button):
+            button.setFocusPolicy(Qt.NoFocus)
 
         button_row = QHBoxLayout()
         button_row.addWidget(self.start_button)
@@ -120,12 +125,17 @@ class StopwatchPage(QWidget):
         self.record_label.setAlignment(Qt.AlignCenter)
 
         self.lap_list = QListWidget()
+        self.lap_list.setFocusPolicy(Qt.NoFocus)
+
+        self.hint_label = QLabel("Space = Start/Stop   L = Lap   R = Reset")
+        self.hint_label.setAlignment(Qt.AlignCenter)
 
         layout = QVBoxLayout()
         layout.addWidget(self.time_label)
         layout.addLayout(button_row)
         layout.addWidget(self.record_label)
         layout.addWidget(self.lap_list, 1)
+        layout.addWidget(self.hint_label)
         self.setLayout(layout)
 
     def connect_signals(self):
@@ -133,6 +143,11 @@ class StopwatchPage(QWidget):
         self.stop_button.clicked.connect(self.stop)
         self.reset_button.clicked.connect(self.reset)
         self.lap_button.clicked.connect(self.lap)
+
+    def create_shortcuts(self):
+        QShortcut(QKeySequence(Qt.Key_Space), self, activated=self.toggle)
+        QShortcut(QKeySequence(Qt.Key_L), self, activated=self.lap)
+        QShortcut(QKeySequence(Qt.Key_R), self, activated=self.reset)
 
     def current_ms(self):
         return QTime(0, 0, 0).msecsTo(self.time)
@@ -143,6 +158,12 @@ class StopwatchPage(QWidget):
     def stop(self):
         self.timer.stop()
         self.check_record(self.current_ms())
+
+    def toggle(self):
+        if self.timer.isActive():
+            self.stop()
+        else:
+            self.start()
 
     def reset(self):
         self.timer.stop()
