@@ -27,10 +27,12 @@ from PyQt5.QtWidgets import (
     QLabel,
     QListWidget,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QShortcut,
     QSizePolicy,
+    QSpinBox,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -205,6 +207,24 @@ QScrollBar::handle:vertical {
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     height: 0;
 }
+QSpinBox {
+    background-color: #FFFFFF;
+    border: 1px solid #EADFCB;
+    color: #3A0A14;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 16px;
+}
+QProgressBar {
+    background-color: #F3EAD7;
+    border: none;
+    border-radius: 5px;
+    max-height: 10px;
+}
+QProgressBar::chunk {
+    background-color: #80011F;
+    border-radius: 5px;
+}
 """
 
 
@@ -255,6 +275,13 @@ def format_stopwatch(ms):
     minutes, rest = divmod(rest, 60_000)
     seconds, rest = divmod(rest, 1000)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{rest // 10:02d}"
+
+
+def format_countdown(ms):
+    total_seconds = max(0, (int(ms) + 999) // 1000)
+    hours, rest = divmod(total_seconds, 3600)
+    minutes, seconds = divmod(rest, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
 
 
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -831,6 +858,215 @@ class WorldClockPage(QWidget):
             card.refresh(now)
 
 
+PRESETS = [("1 min", 60), ("3 min", 180), ("5 min", 300), ("10 min", 600), ("25 min", 1500)]
+NORMAL_COLOR = "#FFFCEF"
+ALERT_COLOR = "#FFC857"
+
+
+class TimerPage(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.total_ms = 0
+        self.remaining_ms = 0
+        self.running = False
+        self.clock = QElapsedTimer()
+        self.flash_on = False
+        self.flash_count = 0
+
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer.timeout.connect(self.tick)
+        self.flash_timer = QTimer(self)
+        self.flash_timer.timeout.connect(self.flash)
+
+        self.build_ui()
+        self.connect_signals()
+        self.set_duration(300)
+
+    def build_ui(self):
+        title = QLabel("Timer")
+        title.setObjectName("pageTitle")
+
+        display_card = DisplayCard(format_countdown(0), NORMAL_COLOR)
+        self.display = display_card.display
+        self.icon = display_card.icon
+        self.icon.setText("⏳")
+        self.status_label = display_card.caption
+        self.status_label.setText("Set a time and press Start")
+
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setRange(0, 1000)
+
+        self.hours = self.make_spin(23, "h")
+        self.minutes = self.make_spin(59, "m")
+        self.seconds = self.make_spin(59, "s")
+        input_row = QHBoxLayout()
+        input_row.addStretch()
+        for spin in (self.hours, self.minutes, self.seconds):
+            input_row.addWidget(spin)
+        input_row.addStretch()
+
+        preset_row = QHBoxLayout()
+        self.preset_buttons = []
+        for label, seconds in PRESETS:
+            button = QPushButton(label)
+            button.setObjectName("smallButton")
+            button.setFocusPolicy(Qt.NoFocus)
+            button.clicked.connect(lambda _, value=seconds: self.set_duration(value))
+            self.preset_buttons.append(button)
+            preset_row.addWidget(button)
+
+        self.start_button = QPushButton("Start")
+        self.start_button.setObjectName("startButton")
+        self.pause_button = QPushButton("Pause")
+        self.pause_button.setObjectName("stopButton")
+        self.reset_button = QPushButton("Reset")
+        button_row = QHBoxLayout()
+        button_row.setSpacing(10)
+        for button in (self.start_button, self.pause_button, self.reset_button):
+            button.setFocusPolicy(Qt.NoFocus)
+            button.setMinimumHeight(52)
+            button_row.addWidget(button)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
+        layout.addWidget(title)
+        layout.addWidget(display_card)
+        layout.addWidget(self.progress)
+        layout.addLayout(input_row)
+        layout.addLayout(preset_row)
+        layout.addLayout(button_row)
+        layout.addStretch(1)
+
+    def make_spin(self, maximum, suffix):
+        spin = QSpinBox()
+        spin.setLocale(QLocale(QLocale.English, QLocale.UnitedStates))
+        spin.setRange(0, maximum)
+        spin.setSuffix(f" {suffix}")
+        spin.setAlignment(Qt.AlignCenter)
+        spin.setMinimumWidth(90)
+        return spin
+
+    def connect_signals(self):
+        self.start_button.clicked.connect(self.start)
+        self.pause_button.clicked.connect(self.pause)
+        self.reset_button.clicked.connect(self.reset)
+        for spin in (self.hours, self.minutes, self.seconds):
+            spin.valueChanged.connect(self.inputs_changed)
+
+    def input_seconds(self):
+        return self.hours.value() * 3600 + self.minutes.value() * 60 + self.seconds.value()
+
+    def set_duration(self, seconds):
+        if self.running:
+            return
+        for spin, value in zip((self.hours, self.minutes, self.seconds), (seconds // 3600, seconds % 3600 // 60, seconds % 60)):
+            spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(False)
+        self.inputs_changed()
+
+    def inputs_changed(self):
+        if self.running:
+            return
+        self.stop_flash()
+        self.total_ms = self.input_seconds() * 1000
+        self.remaining_ms = self.total_ms
+        self.status_label.setText("Set a time and press Start")
+        self.refresh()
+
+    def current_remaining(self):
+        if self.running:
+            return max(0, self.remaining_ms - self.clock.elapsed())
+        return self.remaining_ms
+
+    def start(self):
+        if self.running:
+            return
+        if self.remaining_ms <= 0:
+            self.inputs_changed()
+        if self.remaining_ms <= 0:
+            self.status_label.setText("Please set a time first")
+            return
+        self.stop_flash()
+        self.clock.start()
+        self.running = True
+        self.timer.start(50)
+        self.status_label.setText("Counting down...")
+        self.refresh()
+
+    def pause(self):
+        if not self.running:
+            return
+        self.remaining_ms = self.current_remaining()
+        self.running = False
+        self.timer.stop()
+        self.status_label.setText("Paused")
+        self.refresh()
+
+    def toggle(self):
+        if self.running:
+            self.pause()
+        else:
+            self.start()
+
+    def reset(self):
+        self.timer.stop()
+        self.running = False
+        self.stop_flash()
+        self.remaining_ms = self.total_ms
+        self.status_label.setText("Set a time and press Start")
+        self.refresh()
+
+    def tick(self):
+        if self.current_remaining() <= 0:
+            self.finish()
+            return
+        self.refresh()
+
+    def finish(self):
+        self.timer.stop()
+        self.running = False
+        self.remaining_ms = 0
+        self.status_label.setText("Time's up!")
+        self.icon.setText("⏰")
+        QApplication.beep()
+        self.flash_count = 0
+        self.flash_timer.start(400)
+        self.refresh()
+
+    def flash(self):
+        self.flash_on = not self.flash_on
+        self.display.setColor(ALERT_COLOR if self.flash_on else NORMAL_COLOR)
+        self.flash_count += 1
+        if self.flash_count % 4 == 0 and self.flash_count <= 12:
+            QApplication.beep()
+        if self.flash_count >= 20:
+            self.flash_timer.stop()
+            self.display.setColor(ALERT_COLOR)
+
+    def stop_flash(self):
+        self.icon.setText("⏳")
+        self.flash_timer.stop()
+        self.flash_on = False
+        self.display.setColor(NORMAL_COLOR)
+
+    def refresh(self):
+        remaining = self.current_remaining()
+        self.display.setText(format_countdown(remaining))
+        ratio = remaining / self.total_ms if self.total_ms else 0
+        self.progress.setValue(int(ratio * 1000))
+        editable = not self.running
+        for widget in (self.hours, self.minutes, self.seconds, *self.preset_buttons):
+            widget.setEnabled(editable)
+        self.start_button.setEnabled(not self.running)
+        self.start_button.setText("Resume" if 0 < self.remaining_ms < self.total_ms and not self.running else "Start")
+        self.pause_button.setEnabled(self.running)
+        self.reset_button.setEnabled(self.running or self.remaining_ms != self.total_ms)
+
+
 class ClockApp(QWidget):
     def __init__(self):
         super().__init__()
@@ -841,6 +1077,7 @@ class ClockApp(QWidget):
 
         self.world_page = WorldClockPage()
         self.stopwatch_page = StopwatchPage()
+        self.timer_page = TimerPage()
 
         self.build_ui()
         self.create_shortcuts()
@@ -861,6 +1098,7 @@ class ClockApp(QWidget):
         pages = [
             ("🌍  World Clock", self.world_page),
             ("⏱  Stopwatch", self.stopwatch_page),
+            ("⏳  Timer", self.timer_page),
         ]
         for index, (label, page) in enumerate(pages):
             button = QPushButton(label)
@@ -893,15 +1131,16 @@ class ClockApp(QWidget):
         QShortcut(QKeySequence(Qt.Key_R), self, activated=self.reset_current)
         QShortcut(QKeySequence(Qt.Key_L), self, activated=self.lap_current)
         QShortcut(QKeySequence("Ctrl+S"), self, activated=self.export_current)
-        for index in range(2):
+        for index in range(3):
             QShortcut(QKeySequence(f"Ctrl+{index + 1}"), self, activated=lambda page=index: self.show_page(page))
 
     def show_page(self, index):
         self.stack.setCurrentIndex(index)
         self.nav_group.button(index).setChecked(True)
         hints = [
-            "Ctrl+1 / Ctrl+2 = switch page",
+            "Ctrl+1 / Ctrl+2 / Ctrl+3 = switch page",
             "Space = Start/Stop   L = Lap   R = Reset   Ctrl+S = Export",
+            "Space = Start/Pause   R = Reset",
         ]
         self.hint_label.setText(hints[index])
 
