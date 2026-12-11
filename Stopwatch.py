@@ -4,19 +4,34 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PyQt5.QtCore import QElapsedTimer, QLocale, QPointF, QRectF, QSize, Qt, QTimer
+from PyQt5.QtCore import (
+    QDateTime,
+    QElapsedTimer,
+    QLocale,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+    QTimeZone,
+)
 from PyQt5.QtGui import QColor, QKeySequence, QPainter, QPolygonF, QTransform
 from PyQt5.QtWidgets import (
     QApplication,
+    QButtonGroup,
+    QComboBox,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QShortcut,
     QSizePolicy,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -34,8 +49,19 @@ QFrame#displayCard {
     border: none;
     border-radius: 22px;
 }
+QFrame#cityCard {
+    background-color: #FFFFFF;
+    border: 1px solid #EADFCB;
+    border-radius: 18px;
+}
 QLabel {
     background: transparent;
+}
+QLabel#appTitle {
+    color: #80011F;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 24px;
+    font-weight: 700;
 }
 QLabel#displayInfo {
     color: #F5E6D3;
@@ -53,6 +79,18 @@ QLabel#pageTitle {
 }
 QLabel#mutedLabel {
     color: #8A6E6E;
+}
+QLabel#cityEmoji {
+    font-size: 32px;
+}
+QLabel#cityName {
+    font-size: 18px;
+    font-weight: 600;
+}
+QLabel#cityTime {
+    color: #80011F;
+    font-size: 30px;
+    font-weight: 300;
 }
 QPushButton {
     background-color: #F3EAD7;
@@ -99,6 +137,35 @@ QPushButton#smallButton {
     font-size: 14px;
     padding: 8px 14px;
 }
+QPushButton#navButton {
+    background-color: transparent;
+    border: none;
+    border-radius: 18px;
+    color: #8A6E6E;
+    font-size: 16px;
+    padding: 10px 20px;
+}
+QPushButton#navButton:hover {
+    color: #80011F;
+}
+QPushButton#navButton:checked {
+    background-color: #80011F;
+    color: #FFFCEF;
+}
+QFrame#navBar {
+    background-color: #F3EAD7;
+    border-radius: 22px;
+}
+QPushButton#removeButton {
+    background-color: transparent;
+    border: none;
+    color: #B9A6A0;
+    font-size: 14px;
+    padding: 4px 8px;
+}
+QPushButton#removeButton:hover {
+    color: #80011F;
+}
 QListWidget {
     background-color: #FFFFFF;
     border: 1px solid #EADFCB;
@@ -111,11 +178,39 @@ QListWidget::item {
     padding: 6px 8px;
     border-bottom: 1px solid #F3EAD7;
 }
+QComboBox {
+    background-color: #FFFFFF;
+    border: 1px solid #EADFCB;
+    color: #3A0A14;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 16px;
+}
+QComboBox QAbstractItemView {
+    background-color: #FFFFFF;
+    selection-background-color: #80011F;
+    selection-color: #FFFCEF;
+}
+QScrollArea {
+    border: none;
+}
+QScrollBar:vertical {
+    background: transparent;
+    width: 8px;
+}
+QScrollBar::handle:vertical {
+    background: #E4D6BC;
+    border-radius: 4px;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0;
+}
 """
 
 
 DATA_DIR = Path(__file__).resolve().parent
 RECORD_FILE = DATA_DIR / "record.json"
+SETTINGS_FILE = DATA_DIR / "settings.json"
 
 
 def read_json(path):
@@ -141,12 +236,52 @@ def save_record(ms):
     write_json(RECORD_FILE, {"longest_ms": int(ms), "saved_at": datetime.now().isoformat(timespec="seconds")})
 
 
+def load_cities(default):
+    cities = read_json(SETTINGS_FILE).get("cities")
+    if isinstance(cities, list) and all(isinstance(city, str) for city in cities):
+        return cities
+    return list(default)
+
+
+def save_cities(cities):
+    data = read_json(SETTINGS_FILE)
+    data["cities"] = list(cities)
+    write_json(SETTINGS_FILE, data)
+
+
 def format_stopwatch(ms):
     ms = max(0, int(ms))
     hours, rest = divmod(ms, 3_600_000)
     minutes, rest = divmod(rest, 60_000)
     seconds, rest = divmod(rest, 1000)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{rest // 10:02d}"
+
+
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+
+def format_clock(time, seconds=True):
+    text = f"{time.hour():02d}:{time.minute():02d}"
+    return f"{text}:{time.second():02d}" if seconds else text
+
+
+def format_date(date, short=False):
+    weekday = WEEKDAYS[date.dayOfWeek() - 1]
+    month = MONTHS[date.month() - 1]
+    if short:
+        return f"{weekday[:3]} {date.day()} {month[:3]}"
+    return f"{weekday} {date.day()} {month} {date.year()}"
+
+
+def day_phase(hour):
+    if 5 <= hour < 7:
+        return "🌅", "Sunrise"
+    if 7 <= hour < 17:
+        return "☀️", "Daytime"
+    if 17 <= hour < 19:
+        return "🌇", "Sunset"
+    return "🌙", "Night"
 
 
 SEGMENTS = {
@@ -332,7 +467,6 @@ class StopwatchPage(QWidget):
 
         self.build_ui()
         self.connect_signals()
-        self.create_shortcuts()
         self.update_display()
         self.update_record_label()
         self.update_buttons()
@@ -377,18 +511,13 @@ class StopwatchPage(QWidget):
             tools_row.addWidget(button)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 16)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
         layout.addWidget(title)
         layout.addWidget(display_card)
         layout.addLayout(button_row)
         layout.addLayout(tools_row)
         layout.addWidget(self.lap_list, 2)
-
-        self.hint_label = QLabel("Space = Start/Stop   L = Lap   R = Reset   Ctrl+S = Export")
-        self.hint_label.setObjectName("mutedLabel")
-        self.hint_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.hint_label)
 
     def connect_signals(self):
         self.start_button.clicked.connect(self.start)
@@ -397,12 +526,6 @@ class StopwatchPage(QWidget):
         self.lap_button.clicked.connect(self.lap)
         self.export_button.clicked.connect(self.export_laps)
         self.clear_record_button.clicked.connect(self.clear_record)
-
-    def create_shortcuts(self):
-        QShortcut(QKeySequence(Qt.Key_Space), self, activated=self.toggle)
-        QShortcut(QKeySequence(Qt.Key_L), self, activated=self.lap)
-        QShortcut(QKeySequence(Qt.Key_R), self, activated=self.reset)
-        QShortcut(QKeySequence("Ctrl+S"), self, activated=self.export_laps)
 
     def current_ms(self):
         if self.running:
@@ -527,19 +650,292 @@ class StopwatchPage(QWidget):
         self.check_record(self.current_ms())
 
 
-class StopwatchWindow(StopwatchPage):
+CITIES = {
+    "Bangkok": "Asia/Bangkok",
+    "Tokyo": "Asia/Tokyo",
+    "Seoul": "Asia/Seoul",
+    "Beijing": "Asia/Shanghai",
+    "Singapore": "Asia/Singapore",
+    "New Delhi": "Asia/Kolkata",
+    "Dubai": "Asia/Dubai",
+    "Moscow": "Europe/Moscow",
+    "Cairo": "Africa/Cairo",
+    "Paris": "Europe/Paris",
+    "Berlin": "Europe/Berlin",
+    "London": "Europe/London",
+    "São Paulo": "America/Sao_Paulo",
+    "New York": "America/New_York",
+    "Chicago": "America/Chicago",
+    "Los Angeles": "America/Los_Angeles",
+    "Honolulu": "Pacific/Honolulu",
+    "Sydney": "Australia/Sydney",
+    "Auckland": "Pacific/Auckland",
+}
+DEFAULT_CITIES = ["Tokyo", "London", "New York", "Sydney"]
+
+
+def describe_offset(seconds):
+    if seconds == 0:
+        return "Same time"
+    sign = "+" if seconds > 0 else "-"
+    hours, rest = divmod(abs(seconds), 3600)
+    minutes = rest // 60
+    return f"{sign}{hours}h{minutes:02d}m" if minutes else f"{sign}{hours} hrs"
+
+
+def describe_day(local_date, city_date):
+    days = local_date.daysTo(city_date)
+    if days == 0:
+        return "Today"
+    if days == 1:
+        return "Tomorrow"
+    if days == -1:
+        return "Yesterday"
+    return format_date(city_date, short=True)
+
+
+class CityCard(QFrame):
+    def __init__(self, name, zone_id, on_remove):
+        super().__init__()
+        self.setObjectName("cityCard")
+        self.name = name
+        self.zone = QTimeZone(zone_id.encode())
+
+        self.emoji_label = QLabel()
+        self.emoji_label.setObjectName("cityEmoji")
+        name_label = QLabel(name)
+        name_label.setObjectName("cityName")
+        self.info_label = QLabel()
+        self.info_label.setObjectName("mutedLabel")
+        self.time_label = QLabel()
+        self.time_label.setObjectName("cityTime")
+        remove_button = QPushButton("✕")
+        remove_button.setObjectName("removeButton")
+        remove_button.setFocusPolicy(Qt.NoFocus)
+        remove_button.setToolTip(f"Remove {name}")
+        remove_button.clicked.connect(lambda: on_remove(name))
+
+        text_column = QVBoxLayout()
+        text_column.setSpacing(2)
+        text_column.addWidget(name_label)
+        text_column.addWidget(self.info_label)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 12, 10, 12)
+        layout.addWidget(self.emoji_label)
+        layout.addSpacing(8)
+        layout.addLayout(text_column, 1)
+        layout.addWidget(self.time_label)
+        layout.addWidget(remove_button, 0, Qt.AlignTop)
+
+    def refresh(self, now):
+        city_time = now.toTimeZone(self.zone)
+        emoji, phase = day_phase(city_time.time().hour())
+        offset = self.zone.offsetFromUtc(now) - now.offsetFromUtc()
+        day = describe_day(now.date(), city_time.date())
+        self.emoji_label.setText(emoji)
+        self.emoji_label.setToolTip(phase)
+        self.info_label.setText(f"{day}, {describe_offset(offset)} · {phase}")
+        self.time_label.setText(format_clock(city_time.time(), seconds=False))
+
+
+class WorldClockPage(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.cities = [city for city in load_cities(DEFAULT_CITIES) if city in CITIES]
+        self.cards = []
+
+        self.build_ui()
+        self.rebuild_cards()
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(1000)
+        self.refresh()
+
+    def build_ui(self):
+        title = QLabel("World Clock")
+        title.setObjectName("pageTitle")
+
+        display_card = DisplayCard("00:00:00")
+        self.display = display_card.display
+        self.phase_emoji = display_card.icon
+        self.date_label = display_card.caption
+
+        self.city_combo = QComboBox()
+        self.city_combo.setFocusPolicy(Qt.NoFocus)
+        self.add_button = QPushButton("+ Add City")
+        self.add_button.setObjectName("smallButton")
+        self.add_button.setFocusPolicy(Qt.NoFocus)
+        self.add_button.clicked.connect(self.add_city)
+        add_row = QHBoxLayout()
+        add_row.addWidget(self.city_combo, 1)
+        add_row.addWidget(self.add_button)
+
+        self.grid_host = QWidget()
+        self.grid = QGridLayout(self.grid_host)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(10)
+        self.grid.setAlignment(Qt.AlignTop)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.grid_host)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
+        layout.addWidget(title)
+        layout.addWidget(display_card)
+        layout.addLayout(add_row)
+        layout.addWidget(scroll, 3)
+
+    def rebuild_cards(self):
+        for card in self.cards:
+            self.grid.removeWidget(card)
+            card.deleteLater()
+        self.cards = []
+        for index, name in enumerate(self.cities):
+            card = CityCard(name, CITIES[name], self.remove_city)
+            self.grid.addWidget(card, index // 2, index % 2)
+            self.cards.append(card)
+        self.city_combo.clear()
+        self.city_combo.addItems([name for name in CITIES if name not in self.cities])
+        self.add_button.setEnabled(self.city_combo.count() > 0)
+        self.refresh()
+
+    def add_city(self):
+        name = self.city_combo.currentText()
+        if name and name not in self.cities:
+            self.cities.append(name)
+            self.save_and_rebuild()
+
+    def remove_city(self, name):
+        if name in self.cities:
+            self.cities.remove(name)
+            self.save_and_rebuild()
+
+    def save_and_rebuild(self):
+        try:
+            save_cities(self.cities)
+        except OSError:
+            pass
+        self.rebuild_cards()
+
+    def refresh(self):
+        now = QDateTime.currentDateTime()
+        emoji, phase = day_phase(now.time().hour())
+        self.display.setText(format_clock(now.time()))
+        self.phase_emoji.setText(emoji)
+        self.date_label.setText(f"{format_date(now.date())} · {phase}")
+        for card in self.cards:
+            card.refresh(now)
+
+
+class ClockApp(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Clock")
+        self.setStyleSheet(STYLE)
+        self.resize(820, 760)
+        self.setMinimumSize(720, 640)
+
+        self.world_page = WorldClockPage()
+        self.stopwatch_page = StopwatchPage()
+
+        self.build_ui()
+        self.create_shortcuts()
+        self.show_page(1)
+
+    def build_ui(self):
+        app_title = QLabel("🕒  Clock")
+        app_title.setObjectName("appTitle")
+
+        self.stack = QStackedWidget()
+        self.nav_group = QButtonGroup(self)
+        self.nav_group.setExclusive(True)
+        nav_bar = QFrame()
+        nav_bar.setObjectName("navBar")
+        nav_layout = QHBoxLayout(nav_bar)
+        nav_layout.setContentsMargins(6, 6, 6, 6)
+        nav_layout.setSpacing(4)
+        pages = [
+            ("🌍  World Clock", self.world_page),
+            ("⏱  Stopwatch", self.stopwatch_page),
+        ]
+        for index, (label, page) in enumerate(pages):
+            button = QPushButton(label)
+            button.setObjectName("navButton")
+            button.setCheckable(True)
+            button.setFocusPolicy(Qt.NoFocus)
+            self.nav_group.addButton(button, index)
+            nav_layout.addWidget(button)
+            self.stack.addWidget(page)
+        self.nav_group.buttonClicked[int].connect(self.show_page)
+
+        header = QHBoxLayout()
+        header.addWidget(app_title)
+        header.addStretch()
+        header.addWidget(nav_bar)
+
+        self.hint_label = QLabel()
+        self.hint_label.setObjectName("mutedLabel")
+        self.hint_label.setAlignment(Qt.AlignCenter)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 16)
+        layout.setSpacing(16)
+        layout.addLayout(header)
+        layout.addWidget(self.stack, 1)
+        layout.addWidget(self.hint_label)
+
+    def create_shortcuts(self):
+        QShortcut(QKeySequence(Qt.Key_Space), self, activated=self.toggle_current)
+        QShortcut(QKeySequence(Qt.Key_R), self, activated=self.reset_current)
+        QShortcut(QKeySequence(Qt.Key_L), self, activated=self.lap_current)
+        QShortcut(QKeySequence("Ctrl+S"), self, activated=self.export_current)
+        for index in range(2):
+            QShortcut(QKeySequence(f"Ctrl+{index + 1}"), self, activated=lambda page=index: self.show_page(page))
+
+    def show_page(self, index):
+        self.stack.setCurrentIndex(index)
+        self.nav_group.button(index).setChecked(True)
+        hints = [
+            "Ctrl+1 / Ctrl+2 = switch page",
+            "Space = Start/Stop   L = Lap   R = Reset   Ctrl+S = Export",
+        ]
+        self.hint_label.setText(hints[index])
+
+    def current_page(self):
+        return self.stack.currentWidget()
+
+    def toggle_current(self):
+        page = self.current_page()
+        if hasattr(page, "toggle"):
+            page.toggle()
+
+    def reset_current(self):
+        page = self.current_page()
+        if hasattr(page, "reset"):
+            page.reset()
+
+    def lap_current(self):
+        if self.current_page() is self.stopwatch_page:
+            self.stopwatch_page.lap()
+
+    def export_current(self):
+        if self.current_page() is self.stopwatch_page:
+            self.stopwatch_page.export_laps()
+
     def closeEvent(self, event):
-        self.save_state()
+        self.stopwatch_page.save_state()
         super().closeEvent(event)
 
 
 def main():
     QLocale.setDefault(QLocale(QLocale.English, QLocale.UnitedStates))
     app = QApplication(sys.argv)
-    window = StopwatchWindow()
-    window.setWindowTitle("Stopwatch")
-    window.setStyleSheet(STYLE)
-    window.resize(820, 720)
+    app.setApplicationName("Clock")
+    window = ClockApp()
     window.show()
     sys.exit(app.exec_())
 
